@@ -1,0 +1,10 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: diq-document-service
+  description: Presigned S3 evidence uploads, Tika parsing, IDP extraction, PII redaction
+spec:
+  type: service
+  lifecycle: experimental
+  owner: platform-team
+  system: disputeiq
