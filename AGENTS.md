@@ -5,6 +5,6 @@
 - **Backing Store**: MinIO + PostgreSQL (doc_db)
 - **Publishes**: document.evidence.uploaded.v1, document.evidence.extracted.v1
 - **Consumes**: dispute.case.filed.v1
-- **Verification**: `.\mvnw.cmd verify`
+- **Verification**: `.\gradlew.bat check`
 
 Follow `.agents/skills/disputeiq-engineering/SKILL.md`.

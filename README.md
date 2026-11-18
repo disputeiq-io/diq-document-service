@@ -8,5 +8,5 @@ Presigned S3 evidence uploads, Tika parsing, IDP extraction, PII redaction
 ## Verify
 
 ```powershell
-.\mvnw.cmd verify
+.\gradlew.bat check
 ```
