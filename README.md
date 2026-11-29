@@ -1,12 +1,18 @@
 # diq-document-service
 
-Presigned S3 evidence uploads, Tika parsing, IDP extraction, PII redaction
+Evidence Intelligent Document Processing (IDP) microservice handling presigned uploads, text extraction, structured field parsing, and Luhn PAN/PII redaction prior to storage or Kafka emission for **DisputeIQ**.
 
-- **Port**: 8083
-- **Backing Store**: MinIO + PostgreSQL (doc_db)
+- **Default Port**: `8083`
+- **Endpoints**:
+  - `POST /api/v1/documents/presign`: Issue presigned upload metadata for case evidence.
+  - `POST /api/v1/documents/extract`: Extract structured evidence fields and redact Luhn PANs, emails, and phone numbers.
+  - `GET /api/v1/documents`: List redacted evidence artifacts (filterable by `caseId`).
+  - `GET /api/v1/documents/{documentId}`: Retrieve a single redacted evidence document.
+  - `GET /api/v1/system/info`: Service & Java 21 virtual-thread telemetry.
 
-## Verify
+## Build & Verify
 
 ```powershell
-.\gradlew.bat check
+Set-Location D:\Projects\disputeiq\diq-document-service
+.\gradlew.bat check --no-daemon
 ```
