@@ -56,6 +56,21 @@ public class EvidenceDocumentUseCase {
                 expiresAt);
     }
 
+    public ExtractOutcome uploadAndExtract(UploadDocumentCommand command, String idempotencyKey) {
+        Objects.requireNonNull(command, "command must not be null");
+        String decodedText =
+                EvidenceFileTextDecoder.decodeText(
+                        command.fileName(), command.contentType(), command.contentBase64());
+        return extractAndStore(
+                new ExtractDocumentCommand(
+                        command.caseId(),
+                        command.documentType(),
+                        command.fileName(),
+                        command.objectKey(),
+                        decodedText),
+                idempotencyKey);
+    }
+
     public ExtractOutcome extractAndStore(ExtractDocumentCommand command, String idempotencyKey) {
         Objects.requireNonNull(command, "command must not be null");
         TenantId tenantId = TenantContext.require();

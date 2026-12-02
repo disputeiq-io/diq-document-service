@@ -7,9 +7,13 @@ import io.disputeiq.document.api.EvidenceDocumentResponse;
 import io.disputeiq.document.api.ExtractDocumentRequest;
 import io.disputeiq.document.api.PresignDocumentRequest;
 import io.disputeiq.document.api.PresignedTicketResponse;
+import io.disputeiq.document.api.UploadDocumentRequest;
+import io.disputeiq.document.application.EvidenceFileTextDecoder;
 import io.disputeiq.document.domain.DocumentType;
 import io.disputeiq.platform.tenancy.TenantId;
 import io.disputeiq.platform.web.CorrelationHeaders;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -196,6 +200,213 @@ class DocumentControllerIntegrationTest {
                                         UUID.randomUUID(), DocumentType.RECEIPT, " ", null, " ")),
                         ProblemDetail.class);
         assertThat(invalidReq.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void uploadsPresignedTextFileExtractsMasksPanRecordsOutboxReplaysAndIsolatesTenants() {
+        TenantId alpha = TenantId.random();
+        TenantId beta = TenantId.random();
+        UUID caseId = UUID.randomUUID();
+
+        ResponseEntity<PresignedTicketResponse> ticket =
+                restTemplate.exchange(
+                        "/api/v1/documents/presign",
+                        HttpMethod.POST,
+                        withTenant(
+                                alpha,
+                                null,
+                                new PresignDocumentRequest(
+                                        caseId, DocumentType.RECEIPT, "cloudscale-receipt.txt")),
+                        PresignedTicketResponse.class);
+        assertThat(ticket.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(ticket.getBody()).isNotNull();
+
+        String rawReceipt =
+                """
+                Merchant: CloudScale Hosting Inc.
+                Order ID: ORD-88412
+                Total: $485.00 USD
+                Card: 4111-1111-1111-1111
+                Contact: buyer@example.com
+                """;
+        String base64Text =
+                Base64.getEncoder().encodeToString(rawReceipt.getBytes(StandardCharsets.UTF_8));
+        UploadDocumentRequest uploadReq =
+                new UploadDocumentRequest(
+                        caseId,
+                        DocumentType.RECEIPT,
+                        "cloudscale-receipt.txt",
+                        "text/plain",
+                        ticket.getBody().objectKey(),
+                        base64Text);
+
+        ResponseEntity<EvidenceDocumentResponse> uploaded =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(alpha, "upload-idem-1", uploadReq),
+                        EvidenceDocumentResponse.class);
+        assertThat(uploaded.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(uploaded.getHeaders().getFirst(CorrelationHeaders.IDEMPOTENT_REPLAYED))
+                .isEqualTo("false");
+        assertThat(uploaded.getBody()).isNotNull();
+        UUID docId = uploaded.getBody().id();
+        assertThat(uploaded.getBody().maskedPanCount()).isEqualTo(1);
+        assertThat(uploaded.getBody().piiRedactedCount()).isEqualTo(1);
+        assertThat(uploaded.getBody().redactedText())
+                .contains("****-****-****-1111")
+                .contains("[REDACTED_EMAIL]")
+                .doesNotContain("4111-1111-1111-1111")
+                .doesNotContain("buyer@example.com");
+
+        Integer outboxCount =
+                jdbcClient
+                        .sql(
+                                "SELECT COUNT(*) FROM outbox_event WHERE tenant_id = :tenantId AND aggregate_id = :caseId AND topic = 'document.evidence.extracted.v1'")
+                        .param("tenantId", alpha.value())
+                        .param("caseId", caseId.toString())
+                        .query(Integer.class)
+                        .single();
+        assertThat(outboxCount).isEqualTo(1);
+
+        ResponseEntity<EvidenceDocumentResponse> replayed =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(alpha, "upload-idem-1", uploadReq),
+                        EvidenceDocumentResponse.class);
+        assertThat(replayed.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(replayed.getHeaders().getFirst(CorrelationHeaders.IDEMPOTENT_REPLAYED))
+                .isEqualTo("true");
+        assertThat(replayed.getBody()).isNotNull();
+        assertThat(replayed.getBody().id()).isEqualTo(docId);
+
+        ResponseEntity<ProblemDetail> betaFetch =
+                restTemplate.exchange(
+                        "/api/v1/documents/" + docId,
+                        HttpMethod.GET,
+                        withTenant(beta, null, null),
+                        ProblemDetail.class);
+        assertThat(betaFetch.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void uploadsSyntheticPdfAndMasksPan() {
+        TenantId alpha = TenantId.random();
+        UUID caseId = UUID.randomUUID();
+        String syntheticPdf =
+                "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\nBT\n"
+                        + "(Merchant: CloudScale Inc. Card: 4111-1111-1111-1111 Total: $485.00 USD)\n"
+                        + "ET\n";
+        String base64Pdf =
+                Base64.getEncoder()
+                        .encodeToString(syntheticPdf.getBytes(StandardCharsets.ISO_8859_1));
+
+        UploadDocumentRequest uploadReq =
+                new UploadDocumentRequest(
+                        caseId,
+                        DocumentType.RECEIPT,
+                        "receipt.pdf",
+                        "application/pdf",
+                        null,
+                        base64Pdf);
+
+        ResponseEntity<EvidenceDocumentResponse> uploaded =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(alpha, null, uploadReq),
+                        EvidenceDocumentResponse.class);
+        assertThat(uploaded.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(uploaded.getBody()).isNotNull();
+        assertThat(uploaded.getBody().maskedPanCount()).isEqualTo(1);
+        assertThat(uploaded.getBody().redactedText())
+                .contains("****-****-****-1111")
+                .doesNotContain("4111-1111-1111-1111");
+    }
+
+    @Test
+    void rejectsInvalidUploadPayloadsWithProblemDetail() {
+        TenantId tenant = TenantId.random();
+        UUID caseId = UUID.randomUUID();
+
+        ResponseEntity<ProblemDetail> invalidBase64 =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(
+                                tenant,
+                                null,
+                                new UploadDocumentRequest(
+                                        caseId,
+                                        DocumentType.RECEIPT,
+                                        "receipt.txt",
+                                        "text/plain",
+                                        null,
+                                        "not-valid-base64!!!")),
+                        ProblemDetail.class);
+        assertThat(invalidBase64.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(invalidBase64.getBody()).isNotNull();
+        assertThat(invalidBase64.getBody().getTitle()).isEqualTo("Invalid Document Upload");
+
+        ResponseEntity<ProblemDetail> emptyContent =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(
+                                tenant,
+                                null,
+                                new UploadDocumentRequest(
+                                        caseId,
+                                        DocumentType.RECEIPT,
+                                        "receipt.txt",
+                                        "text/plain",
+                                        null,
+                                        "   ")),
+                        ProblemDetail.class);
+        assertThat(emptyContent.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        int maxBase64Len = ((EvidenceFileTextDecoder.MAX_DECODED_BYTES + 2) / 3) * 4 + 16;
+        String oversized = "A".repeat(maxBase64Len + 4);
+        ResponseEntity<ProblemDetail> oversizedResp =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(
+                                tenant,
+                                null,
+                                new UploadDocumentRequest(
+                                        caseId,
+                                        DocumentType.RECEIPT,
+                                        "huge.txt",
+                                        "text/plain",
+                                        null,
+                                        oversized)),
+                        ProblemDetail.class);
+        assertThat(oversizedResp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(oversizedResp.getBody()).isNotNull();
+        assertThat(oversizedResp.getBody().getTitle()).isEqualTo("Invalid Document Upload");
+
+        String blankTextBase64 =
+                Base64.getEncoder().encodeToString("   \n\t ".getBytes(StandardCharsets.UTF_8));
+        ResponseEntity<ProblemDetail> blankExtracted =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(
+                                tenant,
+                                null,
+                                new UploadDocumentRequest(
+                                        caseId,
+                                        DocumentType.RECEIPT,
+                                        "blank.txt",
+                                        "text/plain",
+                                        null,
+                                        blankTextBase64)),
+                        ProblemDetail.class);
+        assertThat(blankExtracted.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(blankExtracted.getBody()).isNotNull();
+        assertThat(blankExtracted.getBody().getTitle()).isEqualTo("Invalid Document Upload");
     }
 
     private static <T> HttpEntity<T> withTenant(TenantId tenantId, String idempotencyKey, T body) {
