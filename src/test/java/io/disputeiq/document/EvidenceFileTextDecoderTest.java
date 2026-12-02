@@ -91,6 +91,36 @@ class EvidenceFileTextDecoderTest {
     }
 
     @Test
+    void rejectsOversizedWhitespacePaddedRawInputBeforeAllocation() {
+        int maxRawLen = (((EvidenceFileTextDecoder.MAX_DECODED_BYTES + 2) / 3) * 4 + 16) * 2;
+        String whitespacePadded = " ".repeat(maxRawLen + 1);
+
+        assertThatThrownBy(
+                        () ->
+                                EvidenceFileTextDecoder.decodeText(
+                                        "padded.txt", "text/plain", whitespacePadded))
+                .isInstanceOf(InvalidDocumentUploadException.class)
+                .hasMessage("Uploaded file exceeds maximum allowed size of 5 MB");
+    }
+
+    @Test
+    void skipsBinaryStreamSegmentsWhenExtractingPdfLiteralText() {
+        String pdf =
+                "%PDF-1.4\n"
+                        + "1 0 obj\n<< /Length 32 >>\n"
+                        + "stream\n\u0000\u0001(binary) (unclosed\nendstream\nendobj\n"
+                        + "BT\n(Merchant: CloudScale\u0007 Inc.) Tj\nET\n";
+        String encoded =
+                Base64.getEncoder().encodeToString(pdf.getBytes(StandardCharsets.ISO_8859_1));
+
+        String decoded =
+                EvidenceFileTextDecoder.decodeText("receipt.pdf", "application/pdf", encoded);
+
+        assertThat(decoded).isEqualTo("Merchant: CloudScale Inc.");
+        assertThat(decoded).doesNotContain("binary");
+    }
+
+    @Test
     void rejectsDecodedBytesExceedingMaxDecodedBytes() {
         byte[] slightlyOverLimit = new byte[EvidenceFileTextDecoder.MAX_DECODED_BYTES + 1];
         Arrays.fill(slightlyOverLimit, (byte) 'a');

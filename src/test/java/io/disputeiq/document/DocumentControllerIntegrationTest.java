@@ -288,6 +288,43 @@ class DocumentControllerIntegrationTest {
                         withTenant(beta, null, null),
                         ProblemDetail.class);
         assertThat(betaFetch.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        UploadDocumentRequest mutatedUpload =
+                new UploadDocumentRequest(
+                        caseId,
+                        DocumentType.RECEIPT,
+                        "cloudscale-receipt.txt",
+                        "text/plain",
+                        ticket.getBody().objectKey(),
+                        Base64.getEncoder()
+                                .encodeToString(
+                                        "Merchant: Different Store\nTotal: $19.99 USD"
+                                                .getBytes(StandardCharsets.UTF_8)));
+        ResponseEntity<ProblemDetail> uploadMismatch =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(alpha, "upload-idem-1", mutatedUpload),
+                        ProblemDetail.class);
+        assertThat(uploadMismatch.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+
+        UploadDocumentRequest crossTenantObjectKey =
+                new UploadDocumentRequest(
+                        caseId,
+                        DocumentType.RECEIPT,
+                        "spoof.txt",
+                        "text/plain",
+                        "tenants/" + beta + "/cases/" + caseId + "/spoof.txt",
+                        base64Text);
+        ResponseEntity<ProblemDetail> crossTenantResp =
+                restTemplate.exchange(
+                        "/api/v1/documents/upload",
+                        HttpMethod.POST,
+                        withTenant(alpha, null, crossTenantObjectKey),
+                        ProblemDetail.class);
+        assertThat(crossTenantResp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(crossTenantResp.getBody()).isNotNull();
+        assertThat(crossTenantResp.getBody().getTitle()).isEqualTo("Invalid Document Upload");
     }
 
     @Test

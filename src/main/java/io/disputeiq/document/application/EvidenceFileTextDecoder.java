@@ -40,13 +40,13 @@ public final class EvidenceFileTextDecoder {
         if (contentBase64 == null) {
             throw new InvalidDocumentUploadException("Uploaded file content must not be empty");
         }
-        String compact = contentBase64.replaceAll("\\s+", "");
-        if (compact.isEmpty()) {
-            throw new InvalidDocumentUploadException("Uploaded file content must not be empty");
-        }
-        if (compact.length() > MAX_BASE64_LENGTH) {
+        if (contentBase64.length() > MAX_BASE64_LENGTH * 2) {
             throw new InvalidDocumentUploadException(
                     "Uploaded file exceeds maximum allowed size of 5 MB");
+        }
+        String compact = stripWhitespace(contentBase64);
+        if (compact.isEmpty()) {
+            throw new InvalidDocumentUploadException("Uploaded file content must not be empty");
         }
         final byte[] decoded;
         try {
@@ -62,6 +62,21 @@ public final class EvidenceFileTextDecoder {
                     "Uploaded file exceeds maximum allowed size of 5 MB");
         }
         return decoded;
+    }
+
+    private static String stripWhitespace(String input) {
+        StringBuilder sb = new StringBuilder(Math.min(input.length(), MAX_BASE64_LENGTH + 1));
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (!Character.isWhitespace(c)) {
+                if (sb.length() >= MAX_BASE64_LENGTH) {
+                    throw new InvalidDocumentUploadException(
+                            "Uploaded file exceeds maximum allowed size of 5 MB");
+                }
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     private static boolean isPdf(String fileName, String contentType, byte[] decoded) {
@@ -88,12 +103,13 @@ public final class EvidenceFileTextDecoder {
     }
 
     private static String extractPdfLiteralStrings(String raw) {
+        String scannable = stripPdfStreamSegments(raw);
         StringBuilder out = new StringBuilder();
         StringBuilder current = new StringBuilder();
         int depth = 0;
         boolean escaped = false;
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
+        for (int i = 0; i < scannable.length(); i++) {
+            char c = scannable.charAt(i);
             if (depth == 0) {
                 if (c == '(') {
                     depth = 1;
@@ -121,6 +137,41 @@ public final class EvidenceFileTextDecoder {
             }
         }
         return out.toString();
+    }
+
+    private static String stripPdfStreamSegments(String raw) {
+        int first = raw.indexOf("stream");
+        if (first < 0) {
+            return raw;
+        }
+        StringBuilder out = new StringBuilder(raw.length());
+        int cursor = 0;
+        int searchFrom = first;
+        while (searchFrom >= 0) {
+            if (isStreamKeywordAt(raw, searchFrom)) {
+                out.append(raw, cursor, searchFrom);
+                int endStream = raw.indexOf("endstream", searchFrom + 6);
+                cursor = endStream >= 0 ? endStream + 9 : raw.length();
+                searchFrom = raw.indexOf("stream", cursor);
+            } else {
+                searchFrom = raw.indexOf("stream", searchFrom + 6);
+            }
+        }
+        if (cursor < raw.length()) {
+            out.append(raw, cursor, raw.length());
+        }
+        return out.toString();
+    }
+
+    private static boolean isStreamKeywordAt(String raw, int index) {
+        boolean validStart = index == 0 || Character.isWhitespace(raw.charAt(index - 1));
+        int after = index + 6;
+        boolean validEnd = after < raw.length() && isLineOrSpace(raw.charAt(after));
+        return validStart && validEnd;
+    }
+
+    private static boolean isLineOrSpace(char c) {
+        return c == '\n' || c == '\r' || c == ' ';
     }
 
     private static char unescapePdfChar(char c) {
@@ -166,10 +217,10 @@ public final class EvidenceFileTextDecoder {
     }
 
     private static String normalizeText(String rawText) {
-        return rawText.replace("\u0000", "")
-                .replace("\r\n", "\n")
+        return rawText.replace("\r\n", "\n")
                 .replace('\r', '\n')
-                .replaceAll("[ \\t\\f\\u000B]+", " ")
+                .replaceAll("[\\u0000-\\u0008\\u000B-\\u001F\\u007F]", "")
+                .replaceAll("[ \\t]+", " ")
                 .replaceAll(" *\\n *", "\n")
                 .replaceAll("\\n{3,}", "\n\n")
                 .strip();

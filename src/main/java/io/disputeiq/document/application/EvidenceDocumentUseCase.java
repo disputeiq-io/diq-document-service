@@ -87,6 +87,7 @@ public class EvidenceDocumentUseCase {
                         : idempotencyKey.strip();
 
         String safeFile = sanitizeFileName(command.fileName());
+        String validatedObjectKey = validateObjectKey(tenantId, command.objectKey());
         StructuredDocumentExtractor.ExtractionOutcome extraction =
                 extractor.extract(command.rawText());
 
@@ -102,16 +103,16 @@ public class EvidenceDocumentUseCase {
 
         UUID documentId = UUID.randomUUID();
         String objectKey =
-                (command.objectKey() == null || command.objectKey().isBlank())
-                        ? "tenants/"
+                validatedObjectKey != null
+                        ? validatedObjectKey
+                        : "tenants/"
                                 + tenantId
                                 + "/cases/"
                                 + command.caseId()
                                 + "/"
                                 + documentId
                                 + "-"
-                                + safeFile
-                        : command.objectKey().strip();
+                                + safeFile;
 
         EvidenceDocument document =
                 new EvidenceDocument(
@@ -153,6 +154,19 @@ public class EvidenceDocumentUseCase {
                 && existing.documentType() == command.documentType()
                 && existing.fileName().equals(safeFile)
                 && existing.redactedText().equals(redactedText);
+    }
+
+    private static String validateObjectKey(TenantId tenantId, String requestedObjectKey) {
+        if (requestedObjectKey == null || requestedObjectKey.isBlank()) {
+            return null;
+        }
+        String stripped = requestedObjectKey.strip();
+        String expectedPrefix = "tenants/" + tenantId + "/";
+        if (stripped.length() > 512 || !stripped.startsWith(expectedPrefix)) {
+            throw new InvalidDocumentUploadException(
+                    "objectKey must belong to the active tenant namespace");
+        }
+        return stripped;
     }
 
     private static String sanitizeFileName(String fileName) {
