@@ -56,6 +56,21 @@ public class EvidenceDocumentUseCase {
                 expiresAt);
     }
 
+    public ExtractOutcome uploadAndExtract(UploadDocumentCommand command, String idempotencyKey) {
+        Objects.requireNonNull(command, "command must not be null");
+        String decodedText =
+                EvidenceFileTextDecoder.decodeText(
+                        command.fileName(), command.contentType(), command.contentBase64());
+        return extractAndStore(
+                new ExtractDocumentCommand(
+                        command.caseId(),
+                        command.documentType(),
+                        command.fileName(),
+                        command.objectKey(),
+                        decodedText),
+                idempotencyKey);
+    }
+
     public ExtractOutcome extractAndStore(ExtractDocumentCommand command, String idempotencyKey) {
         Objects.requireNonNull(command, "command must not be null");
         TenantId tenantId = TenantContext.require();
@@ -72,6 +87,7 @@ public class EvidenceDocumentUseCase {
                         : idempotencyKey.strip();
 
         String safeFile = sanitizeFileName(command.fileName());
+        String validatedObjectKey = validateObjectKey(tenantId, command.objectKey());
         StructuredDocumentExtractor.ExtractionOutcome extraction =
                 extractor.extract(command.rawText());
 
@@ -87,16 +103,16 @@ public class EvidenceDocumentUseCase {
 
         UUID documentId = UUID.randomUUID();
         String objectKey =
-                (command.objectKey() == null || command.objectKey().isBlank())
-                        ? "tenants/"
+                validatedObjectKey != null
+                        ? validatedObjectKey
+                        : "tenants/"
                                 + tenantId
                                 + "/cases/"
                                 + command.caseId()
                                 + "/"
                                 + documentId
                                 + "-"
-                                + safeFile
-                        : command.objectKey().strip();
+                                + safeFile;
 
         EvidenceDocument document =
                 new EvidenceDocument(
@@ -138,6 +154,38 @@ public class EvidenceDocumentUseCase {
                 && existing.documentType() == command.documentType()
                 && existing.fileName().equals(safeFile)
                 && existing.redactedText().equals(redactedText);
+    }
+
+    private static String validateObjectKey(TenantId tenantId, String requestedObjectKey) {
+        if (requestedObjectKey == null || requestedObjectKey.isBlank()) {
+            return null;
+        }
+        String stripped = requestedObjectKey.strip();
+        String expectedPrefix = "tenants/" + tenantId + "/";
+        if (stripped.length() > 512
+                || !stripped.startsWith(expectedPrefix)
+                || stripped.indexOf('\\') >= 0
+                || stripped.contains("//")
+                || containsControlOrTraversalSegment(stripped)) {
+            throw new InvalidDocumentUploadException(
+                    "objectKey must belong to the active tenant namespace");
+        }
+        return stripped;
+    }
+
+    private static boolean containsControlOrTraversalSegment(String objectKey) {
+        for (int i = 0; i < objectKey.length(); i++) {
+            char c = objectKey.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                return true;
+            }
+        }
+        for (String segment : objectKey.split("/", -1)) {
+            if (".".equals(segment) || "..".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String sanitizeFileName(String fileName) {

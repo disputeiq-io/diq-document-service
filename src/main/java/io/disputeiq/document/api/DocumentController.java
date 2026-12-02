@@ -2,6 +2,7 @@ package io.disputeiq.document.api;
 
 import io.disputeiq.document.application.EvidenceDocumentUseCase;
 import io.disputeiq.document.application.ExtractDocumentCommand;
+import io.disputeiq.document.application.UploadDocumentCommand;
 import io.disputeiq.platform.web.CorrelationHeaders;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -38,6 +39,28 @@ public class DocumentController {
                                         request.caseId(),
                                         request.documentType(),
                                         request.fileName())));
+    }
+
+    @PostMapping("/upload")
+    public ResponseEntity<EvidenceDocumentResponse> upload(
+            @Valid @RequestBody UploadDocumentRequest request,
+            @RequestHeader(value = CorrelationHeaders.IDEMPOTENCY_KEY, required = false)
+                    String idempotencyKey) {
+        UploadDocumentCommand command =
+                new UploadDocumentCommand(
+                        request.caseId(),
+                        request.documentType(),
+                        request.fileName(),
+                        request.contentType(),
+                        request.objectKey(),
+                        request.contentBase64());
+        EvidenceDocumentUseCase.ExtractOutcome outcome =
+                documentUseCase.uploadAndExtract(command, idempotencyKey);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .header(
+                        CorrelationHeaders.IDEMPOTENT_REPLAYED,
+                        Boolean.toString(outcome.replayed()))
+                .body(EvidenceDocumentResponse.fromDomain(outcome.document()));
     }
 
     @PostMapping("/extract")
