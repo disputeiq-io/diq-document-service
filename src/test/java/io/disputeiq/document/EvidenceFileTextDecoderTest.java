@@ -121,6 +121,30 @@ class EvidenceFileTextDecoderTest {
     }
 
     @Test
+    void preservesPdfLiteralContainingStreamWhileStrippingActualBinaryStream() {
+        String pdf =
+                "%PDF-1.4\n"
+                        + "1 0 obj\n<< /Length 22 >>\n"
+                        + "stream\n\u0000\u0001(fake noise)\nendstream\nendobj\n"
+                        + "BT\n"
+                        + "(Merchant: Live stream of receipt) Tj\n"
+                        + "(Note: line stream\ncontinuation) Tj\n"
+                        + "(Card: 4111-1111-1111-1111) Tj\n"
+                        + "ET\n";
+        String encoded =
+                Base64.getEncoder().encodeToString(pdf.getBytes(StandardCharsets.ISO_8859_1));
+
+        String decoded =
+                EvidenceFileTextDecoder.decodeText("receipt.pdf", "application/pdf", encoded);
+
+        assertThat(decoded)
+                .contains("Merchant: Live stream of receipt")
+                .contains("Note: line stream\ncontinuation")
+                .contains("Card: 4111-1111-1111-1111")
+                .doesNotContain("fake noise");
+    }
+
+    @Test
     void rejectsDecodedBytesExceedingMaxDecodedBytes() {
         byte[] slightlyOverLimit = new byte[EvidenceFileTextDecoder.MAX_DECODED_BYTES + 1];
         Arrays.fill(slightlyOverLimit, (byte) 'a');

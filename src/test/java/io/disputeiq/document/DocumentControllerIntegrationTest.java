@@ -444,6 +444,38 @@ class DocumentControllerIntegrationTest {
         assertThat(blankExtracted.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(blankExtracted.getBody()).isNotNull();
         assertThat(blankExtracted.getBody().getTitle()).isEqualTo("Invalid Document Upload");
+
+        String validBase64 =
+                Base64.getEncoder()
+                        .encodeToString("Merchant: Acme".getBytes(StandardCharsets.UTF_8));
+        TenantId otherTenant = TenantId.random();
+        for (String badObjectKey :
+                new String[] {
+                    "tenants/" + tenant + "/../tenants/" + otherTenant + "/secret.txt",
+                    "tenants/" + tenant + "/cases/..\\secret.txt",
+                    "tenants/" + tenant + "/cases/\u0007secret.txt",
+                    "tenants/" + tenant + "//cases/secret.txt",
+                    "tenants/" + tenant + "/./cases/secret.txt"
+                }) {
+            ResponseEntity<ProblemDetail> rejectedKey =
+                    restTemplate.exchange(
+                            "/api/v1/documents/upload",
+                            HttpMethod.POST,
+                            withTenant(
+                                    tenant,
+                                    null,
+                                    new UploadDocumentRequest(
+                                            caseId,
+                                            DocumentType.RECEIPT,
+                                            "receipt.txt",
+                                            "text/plain",
+                                            badObjectKey,
+                                            validBase64)),
+                            ProblemDetail.class);
+            assertThat(rejectedKey.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(rejectedKey.getBody()).isNotNull();
+            assertThat(rejectedKey.getBody().getTitle()).isEqualTo("Invalid Document Upload");
+        }
     }
 
     private static <T> HttpEntity<T> withTenant(TenantId tenantId, String idempotencyKey, T body) {

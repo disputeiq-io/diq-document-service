@@ -162,11 +162,30 @@ public class EvidenceDocumentUseCase {
         }
         String stripped = requestedObjectKey.strip();
         String expectedPrefix = "tenants/" + tenantId + "/";
-        if (stripped.length() > 512 || !stripped.startsWith(expectedPrefix)) {
+        if (stripped.length() > 512
+                || !stripped.startsWith(expectedPrefix)
+                || stripped.indexOf('\\') >= 0
+                || stripped.contains("//")
+                || containsControlOrTraversalSegment(stripped)) {
             throw new InvalidDocumentUploadException(
                     "objectKey must belong to the active tenant namespace");
         }
         return stripped;
+    }
+
+    private static boolean containsControlOrTraversalSegment(String objectKey) {
+        for (int i = 0; i < objectKey.length(); i++) {
+            char c = objectKey.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                return true;
+            }
+        }
+        for (String segment : objectKey.split("/", -1)) {
+            if (".".equals(segment) || "..".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String sanitizeFileName(String fileName) {

@@ -103,17 +103,18 @@ public final class EvidenceFileTextDecoder {
     }
 
     private static String extractPdfLiteralStrings(String raw) {
-        String scannable = stripPdfStreamSegments(raw);
         StringBuilder out = new StringBuilder();
         StringBuilder current = new StringBuilder();
         int depth = 0;
         boolean escaped = false;
-        for (int i = 0; i < scannable.length(); i++) {
-            char c = scannable.charAt(i);
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
             if (depth == 0) {
                 if (c == '(') {
                     depth = 1;
                     current.setLength(0);
+                } else if (isStreamKeywordAt(raw, i)) {
+                    i = findEndOfStream(raw, i);
                 }
                 continue;
             }
@@ -139,39 +140,24 @@ public final class EvidenceFileTextDecoder {
         return out.toString();
     }
 
-    private static String stripPdfStreamSegments(String raw) {
-        int first = raw.indexOf("stream");
-        if (first < 0) {
-            return raw;
-        }
-        StringBuilder out = new StringBuilder(raw.length());
-        int cursor = 0;
-        int searchFrom = first;
-        while (searchFrom >= 0) {
-            if (isStreamKeywordAt(raw, searchFrom)) {
-                out.append(raw, cursor, searchFrom);
-                int endStream = raw.indexOf("endstream", searchFrom + 6);
-                cursor = endStream >= 0 ? endStream + 9 : raw.length();
-                searchFrom = raw.indexOf("stream", cursor);
-            } else {
-                searchFrom = raw.indexOf("stream", searchFrom + 6);
-            }
-        }
-        if (cursor < raw.length()) {
-            out.append(raw, cursor, raw.length());
-        }
-        return out.toString();
+    private static int findEndOfStream(String raw, int streamStart) {
+        int endStream = raw.indexOf("endstream", streamStart + 6);
+        return endStream >= 0 ? endStream + 8 : raw.length() - 1;
     }
 
     private static boolean isStreamKeywordAt(String raw, int index) {
-        boolean validStart = index == 0 || Character.isWhitespace(raw.charAt(index - 1));
+        if (!raw.startsWith("stream", index)) {
+            return false;
+        }
+        boolean validStart = index == 0 || isPdfDelimiterOrWhitespace(raw.charAt(index - 1));
         int after = index + 6;
-        boolean validEnd = after < raw.length() && isLineOrSpace(raw.charAt(after));
+        boolean validEnd =
+                after < raw.length() && (raw.charAt(after) == '\n' || raw.charAt(after) == '\r');
         return validStart && validEnd;
     }
 
-    private static boolean isLineOrSpace(char c) {
-        return c == '\n' || c == '\r' || c == ' ';
+    private static boolean isPdfDelimiterOrWhitespace(char c) {
+        return Character.isWhitespace(c) || "()<>[]{}/%".indexOf(c) >= 0;
     }
 
     private static char unescapePdfChar(char c) {
