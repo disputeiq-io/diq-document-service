@@ -17,3 +17,16 @@ Evidence Intelligent Document Processing (IDP) microservice handling presigned u
 Set-Location D:\Projects\disputeiq\diq-document-service
 .\gradlew.bat check --no-daemon
 ```
+
+## Helm Chart
+
+The `chart/` directory packages `diq-document-service` on top of the shared `diq-helm-library` chart (`ServiceAccount`, restricted PSS `Deployment`, `ClusterIP` `Service` on port `8083`, optional `PodDisruptionBudget`, and Istio `AuthorizationPolicy` allowing `cluster.local/ns/diq-apps/sa/diq-gateway` and `cluster.local/ns/diq-apps/sa/diq-agent-service`).
+
+Configure database connectivity via chart `env` overrides (`SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`) when deploying outside local defaults.
+
+```powershell
+Set-Location D:\Projects\disputeiq\diq-document-service
+helm dependency update chart
+helm lint chart
+helm template diq-document-service chart
+```
